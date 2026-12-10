@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Crypto Day Trading</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Live version: the page itself pulls exchange candles in the viewer's browser and recomputes every
+   indicator and signal from scratch -- it never reads any bot's private state, just public market data. */
+:root {
+  color-scheme: light;
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #121417; --ink-2: #4a5160; --ink-3: #7b8292;
+  --line: #e2e5eb; --line-2: #eef0f4; --accent: #2a78d6; --accent-soft: #e6effb;
+  --up: #1baf7a; --down: #e34948; --ema9: #c98500; --ema50: #2a78d6; --bb: #9085e9; --atr: #4a3aa7;
+  --pill-trend: #e3f5ec; --pill-range: #e6effb; --pill-choppy: #f1eee4; --warn: #9a6500; --live: #1baf7a;
+  --f-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121417; --panel: #1a1d22; --ink: #f2f3f5; --ink-2: #b7bdc9; --ink-3: #8a91a0;
+  --line: #2b3038; --line-2: #22262d; --accent: #3987e5; --accent-soft: #1d2a3b;
+  --up: #199e70; --down: #e66767; --ema9: #c98500; --ema50: #3987e5; --bb: #9085e9; --atr: #9085e9;
+  --pill-trend: #173329; --pill-range: #1d2a3b; --pill-choppy: #2e2a20; --warn: #e0a640; --live: #2bc48c; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #121417; --panel: #1a1d22; --ink: #f2f3f5; --ink-2: #b7bdc9; --ink-3: #8a91a0;
+  --line: #2b3038; --line-2: #22262d; --accent: #3987e5; --accent-soft: #1d2a3b;
+  --up: #199e70; --down: #e66767; --ema9: #c98500; --ema50: #3987e5; --bb: #9085e9; --atr: #9085e9;
+  --pill-trend: #173329; --pill-range: #1d2a3b; --pill-choppy: #2e2a20; --warn: #e0a640; --live: #2bc48c; color-scheme: dark; }
+
+* { box-sizing: border-box; }
+html { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--f-body); }
+.wrap { max-width: 1320px; margin: 0 auto; padding-inline: 20px; padding-block: 28px 48px; display: grid; gap: 28px; }
+h1 { font: 700 clamp(28px, 4vw, 40px)/1.1 var(--f-display); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font: 600 20px/1.25 var(--f-display); margin: 0; text-wrap: balance; }
+.sub { color: var(--ink-2); margin: 8px 0 0; max-width: 70ch; }
+.mono, .num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.eyebrow { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); font-weight: 600; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.livebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; color: var(--ink-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); display: inline-block; margin-right: 6px; }
+.dot.on { background: var(--live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 25%, transparent); }
+.dot.err { background: var(--down); }
+.progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; flex: 1 1 200px; max-width: 360px; }
+.progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+
+.truth { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: grid; gap: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.tile { border-top: 2px solid var(--line); padding-top: 10px; display: grid; gap: 2px; }
+.tile b { font: 600 28px/1.1 var(--f-mono); font-variant-numeric: tabular-nums; }
+.tile span { color: var(--ink-2); font-size: 13px; }
+.tile em { font-style: normal; color: var(--ink-3); font-size: 12px; }
+.truth p { margin: 0; color: var(--ink-2); max-width: 90ch; }
+.counts { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--ink-2); font-size: 14px; }
+.counts b { color: var(--ink); font-family: var(--f-mono); }
+
+.main { display: grid; grid-template-columns: minmax(0, 480px) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 960px) { .main { grid-template-columns: minmax(0, 1fr); } .tablebox { max-height: 45vh; } }
+.list { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: grid; min-width: 0; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; border-bottom: 1px solid var(--line); }
+.filters select, .filters input { font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 0; }
+.filters .fl { display: grid; gap: 3px; flex: 1 1 140px; min-width: 0; }
+.filters .fl > span { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+.filters .fl select, .filters .fl input { width: 100%; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; align-items: center; }
+.presets small { color: var(--ink-3); font-size: 12px; }
+.listmeta { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 14px; font-size: 13px; color: var(--ink-3); border-bottom: 1px solid var(--line-2); flex-wrap: wrap; }
+button { font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+.tablebox { max-height: 70vh; overflow: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { position: sticky; top: 0; background: var(--panel); text-align: left; font-weight: 600; color: var(--ink-3); font-size: 12px; padding: 8px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+tr.row { cursor: pointer; } tr.row:hover td { background: var(--line-2); } tr.row.sel td { background: var(--accent-soft); }
+td.r, th.r { text-align: right; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+.pill.trending { background: var(--pill-trend); } .pill.ranging { background: var(--pill-range); } .pill.choppy { background: var(--pill-choppy); }
+.sig-buy { color: var(--up); font-weight: 600; } .sig-sell { color: var(--down); font-weight: 600; }
+
+.detail { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: grid; gap: 16px; min-width: 0; }
+.dhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; }
+.price { font: 600 26px/1 var(--f-mono); font-variant-numeric: tabular-nums; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.alert { font-size: 13px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 14px; height: 10px; margin-right: 6px; vertical-align: -1px; border-radius: 2px; }
+.chartbox { position: relative; min-width: 0; }
+.chartbox svg { display: block; width: 100%; height: 420px; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: 12px/1.45 var(--f-mono); color: var(--ink); box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px 20px; }
+.fact { display: grid; gap: 2px; border-left: 2px solid var(--line); padding-left: 10px; }
+.fact span { font-size: 12px; color: var(--ink-3); } .fact b { font: 500 15px/1.35 var(--f-mono); font-variant-numeric: tabular-nums; }
+.read { color: var(--ink-2); margin: 0; max-width: 85ch; }
+.method { display: grid; gap: 10px; color: var(--ink-2); max-width: 90ch; }
+.method p, .method ul { margin: 0; } .method li { margin-bottom: 4px; }
+.plan { border-top: 1px solid var(--line); padding-top: 16px; display: grid; gap: 14px; }
+.planhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 10px 20px; }
+.plan h3 { font: 600 17px/1.3 var(--f-display); margin: 0; }
+.sizing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--ink-2); }
+.sizing input { width: 90px; font: 14px var(--f-mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.pl { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; font-size: 13px; }
+.pl span { color: var(--ink-2); } .pl b { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.defs { display: grid; grid-template-columns: minmax(150px, 230px) minmax(0, 1fr); gap: 8px 18px; margin: 0; }
+.defs dt { font-weight: 600; color: var(--ink); } .defs dd { margin: 0; }
+@media (max-width: 640px) { .defs { grid-template-columns: minmax(0, 1fr); } .defs dd { margin-bottom: 6px; } }
+.guide { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; display: grid; gap: 12px; }
+.guide h2 { margin: 0; font-size: 17px; }
+.guide ol { margin: 0; padding-left: 22px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px 28px; }
+.guide li::marker { font-weight: 700; color: var(--ink); }
+.guide li { display: grid; gap: 2px; } .guide li b { color: var(--ink); } .guide li span { color: var(--ink-2); font-size: 14px; }
+.guide .note { margin: 0; color: var(--ink-2); font-size: 13px; }
+.gloss summary { cursor: pointer; font-weight: 600; color: var(--ink); padding: 4px 0; } .gloss[open] summary { margin-bottom: 8px; }
+.soon { padding: 28px 18px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow" id="asof">Spot · USDT pairs · 4H candles</div>
+    <h1>Crypto Day Trading</h1>
+    <p class="sub">A fixed coin list, checked every 4-hour candle close for a trend-following or a
+      range-fading setup, each with its own stop and target. Live, recomputed in your browser.</p>
+  </header>
+
+  <div class="livebar" aria-live="polite">
+    <span><span class="dot" id="dot"></span><span id="livetext">Starting…</span></span>
+    <div class="progress" id="progwrap"><i id="prog"></i></div>
+    <button id="refresh" type="button" title="Reloads the page: reconnects the live feed and re-reads all data.">Refresh</button>
+  </div>
+
+  <section class="guide" aria-labelledby="guide-h">
+    <h2 id="guide-h">How to read this page</h2>
+    <ol>
+      <li><b>Check the state</b><span>Each coin is classified Trending or Ranging from its own trend strength (ADX). Within 5 points of the 25 cutoff it's marked Choppy and skipped -- neither setup fires there.</span></li>
+      <li><b>Trending coins</b><span>Watches for price pulling back to its fast average and bouncing, in the direction of the trend -- a continuation entry, not a breakout chase.</span></li>
+      <li><b>Ranging coins</b><span>Watches for price poking outside its volatility band and snapping back inside -- a fade of the extreme, only taken with the daily trend, and only while RSI isn't already stretched that way.</span></li>
+      <li><b>A signal fires</b><span>A green ▲ Buy or red ▼ Sell badge means the condition closed true on the latest completed 4H candle. It fades after the next candle closes either way.</span></li>
+      <li><b>Stop and target</b><span>Both setups use the same 1:1 bracket: 3× the coin's own recent volatility (ATR) on each side of entry. No trailing, no partial exits -- one of the two fills first.</span></li>
+      <li><b>Size the trade</b><span>Enter your account size and risk % in the calculator; the quantity is sized so the stop costs exactly that.</span></li>
+      <li><b>Hold window</b><span>These are 4-hour-candle signals -- expect the trade to resolve within hours to a few days, not weeks.</span></li>
+      <li><b>Mind the accuracy tiles</b><span>They're the honest version of "does this work" -- computed from the same live candles, not a cherry-picked backtest.</span></li>
+    </ol>
+    <p class="note">Signals are analysis, not financial advice. Trading carries risk: paper-trade first and only risk what you can afford to lose.</p>
+  </section>
+
+  <section class="truth" aria-labelledby="truth-h">
+    <h2 id="truth-h">How often this has worked</h2>
+    <p id="truth-intro">Calculated from live data once the candles load: every past signal across the coin list, scored
+      by whether its target or its stop was hit first.</p>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <div class="counts" id="counts"></div>
+
+  <div class="main">
+    <section class="list" aria-label="Coin list">
+      <div class="filters">
+        <div class="presets"><button type="button" id="pbuy" title="Coins with a live Buy signal right now">▲ Buy now</button><button type="button" id="psell" title="Coins with a live Sell signal right now">▼ Sell now</button><button type="button" id="preset" title="Clear every filter">Reset</button><small id="presetnote"></small></div>
+        <label class="fl"><span>Search</span><input id="q" type="search" placeholder="Search coin, e.g. BTC" autocomplete="off" aria-label="Search coins"></label>
+        <label class="fl"><span>State</span><select id="fstate" aria-label="State"><option value="">Any state</option><option value="trending">Trending</option><option value="ranging">Ranging</option><option value="choppy">Choppy (skipped)</option></select></label>
+        <label class="fl"><span>Signal</span><select id="fsig" aria-label="Signal"><option value="">Any signal</option><option value="buy">▲ Buy</option><option value="sell">▼ Sell</option><option value="none">No signal</option></select></label>
+        <label class="fl"><span>Sort by</span><select id="sort" aria-label="Sort"><option value="sig">Live signal first</option><option value="adx">Strongest trend (ADX)</option><option value="atr">Widest stop (ATR%)</option><option value="price">Highest price</option><option value="az">A to Z</option></select></label>
+      </div>
+      <div class="listmeta"><span id="shown"></span></div>
+      <div class="tablebox">
+        <table>
+          <thead><tr><th>Coin</th><th class="r">Price</th><th>State</th><th class="r">ADX</th><th>Signal</th><th class="r">Stop width</th></tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="detail" aria-live="polite" id="detail"><p class="read">Loading 4-hour candles for every coin. The first visit takes under a minute; later visits reuse saved candles.</p></section>
+  </div>
+
+  <details class="method gloss">
+    <summary>Glossary &amp; method</summary>
+    <dl class="defs">
+      <dt>State (trend strength)</dt><dd>ADX(14) on the 4H candles. ADX ≥ 25 = Trending, ADX &lt; 25 = Ranging. Within 5 points of 25 either way = Choppy: both setups are skipped there, since trend-strength readings near the cutoff flip back and forth and aren't reliable either way.</dd>
+      <dt>Trend setup</dt><dd>While Trending: the close crosses back above its 9-period average (from below) in an uptrend, or back below it (from above) in a downtrend, on a candle that also closed in the trend's own direction. Only taken the same direction as the coin's own daily trend (below).</dd>
+      <dt>Range setup</dt><dd>While Ranging: the previous 4H candle closed outside its 20-period Bollinger Band (2 standard deviations) and this one closed back inside it, in the opposite direction of that extreme. Skipped if RSI(14) is already at 60+ (for a buy) or 40- (for a sell) -- i.e. not already stretched the way the fade would bet. Only taken the same direction as the coin's own daily trend.</dd>
+      <dt>Daily trend filter</dt><dd>Each coin's own daily close vs. its own daily 50-period average -- above it is "up", below is "down". Both setups above only fire with this, never against it.</dd>
+      <dt>Stop / Target</dt><dd>Entry ± 3× ATR(14) on the 4H candles, both sides (1:1). Whichever level is touched first closes the trade; if both are touched within the same 4H candle, the stop is assumed to have been hit first (the conservative assumption, since the order within the candle isn't known).</dd>
+      <dt>Accuracy tiles</dt><dd>Every historical bar where either setup's condition was true, replayed candle by candle to see which level -- stop or target -- was reached first. Shown overall and split by state, so a tile that looks good only because of a few lucky trending coins is visible as such.</dd>
+      <dt>R</dt><dd>Outcome as a multiple of the amount risked: +1R = target hit, -1R = stop hit (both brackets are equal distance, so it's always ±1R here before costs).</dd>
+      <dt>Data</dt><dd>Exchange candles and prices (live, your browser). Stablecoins excluded from the coin list.</dd>
+    </dl>
+  </details>
+</div>
+
+<script id="engine">
+/* Analysis engine: pure functions, no DOM. Ported from the bot's own live signal logic. */
+var ENGINE = (function () {
+  var ADX_PERIOD = 14, ADX_TREND = 25.0, CHOPPY_BUFFER = 5.0;
+  var BB_PERIOD = 20, BB_STD = 2.0, RSI_PERIOD = 14, RSI_BUY_MAX = 60, RSI_SELL_MIN = 40;
+  var EMA_FAST = 9, EMA_TREND = 50, DAILY_EMA = 50, ATR_PERIOD = 14, SL_MULT = 3.0, TP_MULT = 3.0;
+
+  function rollingMean(a, w) {
+    var out = new Array(a.length).fill(NaN), s = 0;
+    for (var i = 0; i < a.length; i++) { s += a[i]; if (i >= w) s -= a[i - w]; if (i >= w - 1) out[i] = s / w; }
+    return out;
+  }
+  function rollingStd(a, w) {   // sample std (ddof=1), matches pandas .rolling().std() default
+    var out = new Array(a.length).fill(NaN);
+    for (var i = w - 1; i < a.length; i++) {
+      var m = 0; for (var k = i - w + 1; k <= i; k++) m += a[k]; m /= w;
+      var v = 0; for (k = i - w + 1; k <= i; k++) v += (a[k] - m) * (a[k] - m);
+      out[i] = Math.sqrt(v / (w - 1));
+    }
+    return out;
+  }
+  function ema(c, n) {
+    var out = new Array(c.length).fill(NaN);
+    if (c.length < n) return out;
+    var k = 2 / (n + 1), seed = 0;
+    for (var i = 0; i < n; i++) seed += c[i];
+    out[n - 1] = seed / n;
+    for (var i = n; i < c.length; i++) out[i] = c[i] * k + out[i - 1] * (1 - k);
+    return out;
+  }
+  function rsi(c, n) {
+    var out = new Array(c.length).fill(NaN);
+    if (c.length <= n) return out;
+    var gain = 0, loss = 0;
+    for (var i = 1; i <= n; i++) { var d = c[i] - c[i - 1]; if (d > 0) gain += d; else loss -= d; }
+    gain /= n; loss /= n;
+    out[n] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+    for (var i = n + 1; i < c.length; i++) {
+      var d = c[i] - c[i - 1], g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+      gain = (gain * (n - 1) + g) / n; loss = (loss * (n - 1) + l) / n;
+      out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+    }
+    return out;
+  }
+  function trueRange(h, l, c) {
+    var out = new Array(c.length).fill(NaN);
+    for (var i = 0; i < c.length; i++) out[i] = i === 0 ? h[i] - l[i] : Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1]));
+    return out;
+  }
+  function atr(h, l, c, n) {
+    var tr = trueRange(h, l, c), out = new Array(c.length).fill(NaN);
+    if (c.length <= n) return out;
+    var seed = 0;
+    for (var i = 1; i <= n; i++) seed += tr[i];
+    out[n] = seed / n;
+    for (var i = n + 1; i < c.length; i++) out[i] = (out[i - 1] * (n - 1) + tr[i]) / n;
+    return out;
+  }
+  function adx(h, l, c, n) {
+    var len = c.length, pDM = new Array(len).fill(0), mDM = new Array(len).fill(0), tr = trueRange(h, l, c);
+    for (var i = 1; i < len; i++) {
+      var up = h[i] - h[i - 1], dn = l[i - 1] - l[i];
+      pDM[i] = (up > dn && up > 0) ? up : 0;
+      mDM[i] = (dn > up && dn > 0) ? dn : 0;
+    }
+    function smooth(arr) {
+      var out = new Array(len).fill(NaN);
+      if (len <= n) return out;
+      var seed = 0;
+      for (var i = 1; i <= n; i++) seed += arr[i];
+      out[n] = seed;
+      for (var i = n + 1; i < len; i++) out[i] = out[i - 1] - out[i - 1] / n + arr[i];
+      return out;
+    }
+    var trS = smooth(tr), pS = smooth(pDM), mS = smooth(mDM);
+    var dx = new Array(len).fill(NaN);
+    for (var i = n; i < len; i++) {
+      if (!trS[i]) continue;
+      var pdi = 100 * pS[i] / trS[i], mdi = 100 * mS[i] / trS[i], sum = pdi + mdi;
+      dx[i] = sum ? 100 * Math.abs(pdi - mdi) / sum : 0;
+    }
+    var out = new Array(len).fill(NaN), seed = 0, cnt = 0, start = 2 * n - 1;
+    if (start >= len) return out;
+    for (var i = n; i < start + 1; i++) { if (!isNaN(dx[i])) { seed += dx[i]; cnt++; } }
+    out[start] = cnt ? seed / cnt : NaN;
+    for (var i = start + 1; i < len; i++) out[i] = isNaN(out[i - 1]) ? dx[i] : (out[i - 1] * (n - 1) + dx[i]) / n;
+    return out;
+  }
+
+  function dailyUpSeries(d4ts, d1ts, d1Up) {
+    // forward-fill the daily up/down flag onto every 4H timestamp (same convention as pandas reindex+ffill)
+    var out = new Array(d4ts.length).fill(false), j = -1;
+    for (var i = 0; i < d4ts.length; i++) {
+      while (j + 1 < d1ts.length && d1ts[j + 1] <= d4ts[i]) j++;
+      out[i] = j >= 0 ? d1Up[j] : false;
+    }
+    return out;
+  }
+
+  /* Indicators + signal conditions for one coin's 4H series, given its daily series for the trend filter.
+     Returns the coin object augmented in place with every per-bar array, pure function otherwise. */
+  function prepare(coin) {
+    var d4 = coin.h4, d1 = coin.d1;
+    d4.adx = adx(d4.h, d4.l, d4.c, ADX_PERIOD);
+    var bb = { mid: rollingMean(d4.c, BB_PERIOD), sd: rollingStd(d4.c, BB_PERIOD) };
+    d4.bbUpper = bb.mid.map(function (m, i) { return m + BB_STD * bb.sd[i]; });
+    d4.bbLower = bb.mid.map(function (m, i) { return m - BB_STD * bb.sd[i]; });
+    d4.rsi = rsi(d4.c, RSI_PERIOD);
+    d4.emaFast = ema(d4.c, EMA_FAST);
+    d4.emaTrend = ema(d4.c, EMA_TREND);
+    d4.atr = atr(d4.h, d4.l, d4.c, ATR_PERIOD);
+    d1.emaTrend = ema(d1.c, DAILY_EMA);
+    var d1Up = d1.c.map(function (v, i) { return v > d1.emaTrend[i]; });
+    d4.dailyUp = dailyUpSeries(d4.t, d1.t, d1Up);
+
+    var n = d4.c.length;
+    d4.regime = new Array(n).fill(null); d4.choppy = new Array(n).fill(false);
+    d4.sigBuy = new Array(n).fill(false); d4.sigSell = new Array(n).fill(false); d4.setup = new Array(n).fill(null);
+    for (var i = 1; i < n; i++) {
+      var A = d4.adx[i];
+      if (isNaN(A)) continue;
+      var trending = A >= ADX_TREND, choppy = Math.abs(A - ADX_TREND) <= CHOPPY_BUFFER;
+      d4.regime[i] = trending ? "trending" : "ranging"; d4.choppy[i] = choppy;
+      if (choppy) continue;
+      var isGreen = d4.c[i] > d4.o[i], isRed = d4.c[i] < d4.o[i];
+      var up = d4.dailyUp[i];
+      if (!trending) {
+        var mrBuy = isGreen && d4.c[i - 1] <= d4.bbLower[i - 1] && d4.c[i] > d4.bbLower[i] && d4.rsi[i] < RSI_BUY_MAX && up;
+        var mrSell = isRed && d4.c[i - 1] >= d4.bbUpper[i - 1] && d4.c[i] < d4.bbUpper[i] && d4.rsi[i] > RSI_SELL_MIN && !up;
+        d4.sigBuy[i] = !!mrBuy; d4.sigSell[i] = !!mrSell; d4.setup[i] = "range";
+      } else {
+        var upX = d4.c[i] > d4.emaTrend[i] && d4.c[i - 1] <= d4.emaFast[i - 1] && d4.c[i] > d4.emaFast[i] && isGreen;
+        var dnX = d4.c[i] < d4.emaTrend[i] && d4.c[i - 1] >= d4.emaFast[i - 1] && d4.c[i] < d4.emaFast[i] && isRed;
+        d4.sigBuy[i] = !!(upX && up); d4.sigSell[i] = !!(dnX && !up); d4.setup[i] = "trend";
+      }
+    }
+    return coin;
+  }
+
+  function levels(side, entry, atrVal) {
+    var dist = SL_MULT * atrVal;
+    return side === "buy" ? { sl: entry - dist, tp: entry + dist, rr: TP_MULT / SL_MULT }
+                          : { sl: entry + dist, tp: entry - dist, rr: TP_MULT / SL_MULT };
+  }
+
+  /* current state for the latest fully-closed bar */
+  function latest(coin) {
+    var d4 = coin.h4, i = d4.c.length - 1;
+    var sig = d4.sigBuy[i] ? "buy" : d4.sigSell[i] ? "sell" : null;
+    var r = { symbol: coin.symbol, time: d4.t[i], close: d4.c[i], regime: d4.regime[i], choppy: d4.choppy[i],
+      adx: d4.adx[i], rsi: d4.rsi[i], atr: d4.atr[i], atrPct: d4.atr[i] / d4.c[i] * 100, emaFast: d4.emaFast[i],
+      emaTrend: d4.emaTrend[i], bbUpper: d4.bbUpper[i], bbLower: d4.bbLower[i], dailyUp: d4.dailyUp[i],
+      setup: d4.setup[i], signal: sig };
+    if (sig) { var lv = levels(sig, d4.c[i], d4.atr[i]); r.sl = lv.sl; r.tp = lv.tp; r.rr = lv.rr; }
+    return r;
+  }
+
+  /* walk every historical signal bar and see whether its stop or target was hit first (same-bar
+     ambiguity resolved as "stop first", matching the live bot's own convention). no re-entry tracking --
+     this scores the raw signal condition's hit rate, not a simulated account. */
+  function backtest(coin, maxLookahead) {
+    var d4 = coin.h4, n = d4.c.length, rows = [];
+    for (var i = 1; i < n - 1; i++) {
+      var side = d4.sigBuy[i] ? "buy" : d4.sigSell[i] ? "sell" : null;
+      if (!side) continue;
+      var entry = d4.c[i], lv = levels(side, entry, d4.atr[i]);
+      var outcome = null;
+      for (var k = i + 1; k <= Math.min(i + maxLookahead, n - 1); k++) {
+        var hitSl = side === "buy" ? d4.l[k] <= lv.sl : d4.h[k] >= lv.sl;
+        var hitTp = side === "buy" ? d4.h[k] >= lv.tp : d4.l[k] <= lv.tp;
+        if (hitSl) { outcome = -1; break; }
+        if (hitTp) { outcome = 1; break; }
+      }
+      rows.push({ symbol: coin.symbol, regime: d4.regime[i], setup: d4.setup[i], side: side, r: outcome });
+    }
+    return rows;
+  }
+
+  function summarize(rows) {
+    var decided = rows.filter(function (r) { return r.r !== null; });
+    var wins = decided.filter(function (r) { return r.r > 0; });
+    var byRegime = {};
+    ["trending", "ranging"].forEach(function (reg) {
+      var g = decided.filter(function (r) { return r.regime === reg; });
+      if (g.length) byRegime[reg] = { n: g.length, winPct: g.filter(function (r) { return r.r > 0; }).length / g.length * 100 };
+    });
+    var grossWin = wins.reduce(function (s, r) { return s + r.r; }, 0);
+    var losses = decided.filter(function (r) { return r.r < 0; });
+    var grossLoss = Math.abs(losses.reduce(function (s, r) { return s + r.r; }, 0));
+    return { signals: rows.length, decided: decided.length, pending: rows.length - decided.length,
+      winPct: decided.length ? wins.length / decided.length * 100 : NaN,
+      avgR: decided.length ? decided.reduce(function (s, r) { return s + r.r; }, 0) / decided.length : NaN,
+      pf: grossLoss ? grossWin / grossLoss : (grossWin ? Infinity : NaN), byRegime: byRegime };
+  }
+
+  return { prepare: prepare, latest: latest, levels: levels, backtest: backtest, summarize: summarize,
+    ema: ema, rsi: rsi, atr: atr, adx: adx, rollingMean: rollingMean, rollingStd: rollingStd,
+    ADX_TREND: ADX_TREND, CHOPPY_BUFFER: CHOPPY_BUFFER, SL_MULT: SL_MULT };
+})();
+if (typeof module !== "undefined") module.exports = ENGINE;
+</script>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg", DAYMS = 864e5, LIST_REFRESH_MS = 5 * 60 * 1000, LOOKAHEAD_BARS = 60;
+  var API = "https://api.bitget.com/api/v2/spot";
+  // same universe as the live bot's own fixed coin list, re-snapshotted here -- see the glossary for why it's fixed
+  var COINS = ["BTC","ETH","EVAA","SOL","XRP","ZEC","ADA","HYPE","TAO","MTX","XAUT","DOGE","BTW","NEAR","SUI","RT1",
+    "BGB","DGAI","COLLECT","ENA","TRX","BNB","RIVER","IDOL","VSN","PUMP","O","WLD","JCT","PEPE","LINK","GRVT","ONDO",
+    "LIT","UNI","LTC","KII","RE","ICNT","TAG","WLFI","BLESS","LIGHT","ARIA","GRAM","EGL1","PAXG","AVAX","LAB","ARX"];
+  var state = { coins: [], rows: [], byS: {}, summary: null, sel: null, busy: false };
+
+  var MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  function fmtP(x) {
+    if (x == null || !isFinite(x)) return "–";
+    if (x >= 1000) return x.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    if (x >= 1) return x.toLocaleString("en-US", { maximumSignificantDigits: 5 });
+    return x.toPrecision(4).replace(/0+$/, "").replace(/\.$/, "");
+  }
+  function pct(x, d) { return (x == null || !isFinite(x)) ? "–" : x.toFixed(d == null ? 1 : d) + "%"; }
+  function fmtTs(sec) {
+    var d = new Date(sec * 1000);
+    return d.getUTCDate() + " " + MON[d.getUTCMonth()] + " " + String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0") + " UTC";
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (ch) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]; }); }
+  function setLive(text, mode) { $("livetext").textContent = text; $("dot").className = "dot" + (mode ? " " + mode : ""); }
+  function setProg(f) { $("progwrap").hidden = f >= 1; $("prog").style.width = Math.round(f * 100) + "%"; }
+
+  /* ---------- fetch (throttled: Bitget's public API is shared across every visitor's browser) ---------- */
+  var MAX_CONCURRENT = 6;
+  function fetchQueue(jobs, onProgress) {
+    var i = 0, done = 0, active = 0;
+    return new Promise(function (resolve) {
+      function pump() {
+        if (done >= jobs.length) return resolve();
+        while (active < MAX_CONCURRENT && i < jobs.length) {
+          var job = jobs[i++]; active++;
+          job().catch(function () {}).then(function () { active--; done++; onProgress(done, jobs.length); pump(); });
+        }
+      }
+      pump();
+    });
+  }
+  function getJson(url) {
+    return fetch(url).then(function (r) { if (!r.ok) throw new Error("http " + r.status); return r.json(); });
+  }
+  function candles(symbol, granularity, limit) {
+    return getJson(API + "/market/candles?symbol=" + symbol + "USDT&granularity=" + granularity + "&limit=" + limit)
+      .then(function (d) {
+        var rows = (d.data || []).map(function (r) { return { t: +r[0] / 1000, o: +r[1], h: +r[2], l: +r[3], c: +r[4] }; })
+          .sort(function (a, b) { return a.t - b.t; });
+        if (rows.length) rows.pop();     // drop the forming candle, same as the live bot
+        return { t: rows.map(function (r) { return r.t; }), o: rows.map(function (r) { return r.o; }),
+          h: rows.map(function (r) { return r.h; }), l: rows.map(function (r) { return r.l; }), c: rows.map(function (r) { return r.c; }) };
+      });
+  }
+  function lastPrice(symbol) {
+    return getJson(API + "/market/tickers?symbol=" + symbol + "USDT").then(function (d) { return +((d.data || [])[0] || {}).lastPr || null; });
+  }
+
+  /* ---------- load ---------- */
+  function loadAll() {
+    state.busy = true;
+    setLive("Loading " + COINS.length + " coins…", "on");
+    var loaded = 0, coins = [];
+    var jobs = COINS.map(function (symbol) {
+      return function () {
+        return Promise.all([candles(symbol, "4h", 400), candles(symbol, "1day", 100)]).then(function (res) {
+          var h4 = res[0], d1 = res[1];
+          if (h4.c.length < 55 || d1.c.length < 55) return;
+          coins.push(ENGINE.prepare({ symbol: symbol, h4: h4, d1: d1 }));
+        });
+      };
+    });
+    return fetchQueue(jobs, function (done, total) { setProg(done / total); }).then(function () {
+      state.coins = coins;
+      state.rows = coins.map(ENGINE.latest);
+      state.byS = {}; state.rows.forEach(function (r) { state.byS[r.symbol] = r; });
+      var btRows = [];
+      coins.forEach(function (co) { btRows = btRows.concat(ENGINE.backtest(co, LOOKAHEAD_BARS)); });
+      state.summary = ENGINE.summarize(btRows);
+      state.busy = false;
+      setProg(1);
+      var latestT = state.rows.reduce(function (a, r) { return Math.max(a, r.time || 0); }, 0);
+      $("asof").textContent = "Spot · USDT pairs · 4H candles · latest close " + (latestT ? fmtTs(latestT) : "–");
+      setLive("Live, refreshing every " + Math.round(LIST_REFRESH_MS / 60000) + " min", "on");
+      renderTiles(); renderCounts(); renderList();
+      if (!state.sel && state.rows.length) selectCoin(bestSignalFirst() || state.rows[0].symbol);
+    }).catch(function (e) {
+      state.busy = false;
+      setLive("Load failed: " + e.message, "err");
+    });
+  }
+  function bestSignalFirst() { var r = state.rows.find(function (r) { return r.signal; }); return r ? r.symbol : null; }
+
+  function refreshLoop() {
+    setInterval(function () { if (!state.busy) loadAll(); }, LIST_REFRESH_MS);
+  }
+
+  /* ---------- accuracy tiles ---------- */
+  function renderTiles() {
+    var s = state.summary; if (!s) return;
+    var t = $("tiles");
+    function tile(big, label, note) { return '<div class="tile"><b>' + big + '</b><span>' + label + '</span>' + (note ? '<em>' + note + '</em>' : '') + '</div>'; }
+    var byReg = Object.keys(s.byRegime).map(function (k) {
+      return tile(pct(s.byRegime[k].winPct), (k === "trending" ? "Trend setup" : "Range setup") + " win rate", s.byRegime[k].n + " decided");
+    }).join("");
+    t.innerHTML = tile(pct(s.winPct), "Overall win rate", s.decided + " of " + s.signals + " signals decided within " + LOOKAHEAD_BARS + " bars")
+      + tile((isFinite(s.avgR) ? (s.avgR >= 0 ? "+" : "") + s.avgR.toFixed(2) + "R" : "–"), "Average result per signal")
+      + tile(isFinite(s.pf) ? s.pf.toFixed(2) : "–", "Profit factor", "gross win ÷ gross loss, equal-size brackets")
+      + byReg;
+    $("truth-intro").textContent = "From every live-candle signal across all " + state.coins.length + " loaded coins, replayed bar by bar to see which side (stop or target) was reached first.";
+  }
+
+  function renderCounts() {
+    var buy = state.rows.filter(function (r) { return r.signal === "buy"; }).length;
+    var sell = state.rows.filter(function (r) { return r.signal === "sell"; }).length;
+    var trend = state.rows.filter(function (r) { return r.regime === "trending" && !r.choppy; }).length;
+    var range = state.rows.filter(function (r) { return r.regime === "ranging" && !r.choppy; }).length;
+    var choppy = state.rows.filter(function (r) { return r.choppy; }).length;
+    $("counts").innerHTML = "<span><b>" + state.rows.length + "</b> coins loaded</span><span><b>" + buy + "</b> ▲ buy now</span>" +
+      "<span><b>" + sell + "</b> ▼ sell now</span><span><b>" + trend + "</b> trending</span><span><b>" + range + "</b> ranging</span>" +
+      "<span><b>" + choppy + "</b> choppy (skipped)</span>";
+  }
+
+  /* ---------- list ---------- */
+  function filtered() {
+    var q = $("q").value.trim().toUpperCase(), fstate = $("fstate").value, fsig = $("fsig").value, sort = $("sort").value;
+    var rows = state.rows.filter(function (r) {
+      if (q && r.symbol.indexOf(q) === -1) return false;
+      if (fstate === "choppy" && !r.choppy) return false;
+      if (fstate === "trending" && (r.choppy || r.regime !== "trending")) return false;
+      if (fstate === "ranging" && (r.choppy || r.regime !== "ranging")) return false;
+      if (fsig === "buy" && r.signal !== "buy") return false;
+      if (fsig === "sell" && r.signal !== "sell") return false;
+      if (fsig === "none" && r.signal) return false;
+      return true;
+    });
+    var cmp = { sig: function (a, b) { return (b.signal ? 1 : 0) - (a.signal ? 1 : 0) || (b.adx || 0) - (a.adx || 0); },
+      adx: function (a, b) { return (b.adx || 0) - (a.adx || 0); }, atr: function (a, b) { return (b.atrPct || 0) - (a.atrPct || 0); },
+      price: function (a, b) { return (b.close || 0) - (a.close || 0); }, az: function (a, b) { return a.symbol < b.symbol ? -1 : 1; } };
+    rows.sort(cmp[sort] || cmp.sig);
+    return rows;
+  }
+  function renderList() {
+    var rows = filtered();
+    $("shown").textContent = rows.length + " of " + state.rows.length + " coins";
+    $("tbody").innerHTML = rows.map(function (r) {
+      var sig = r.choppy ? "–" : r.signal === "buy" ? '<span class="sig-buy">▲ Buy</span>' : r.signal === "sell" ? '<span class="sig-sell">▼ Sell</span>' : "–";
+      var state_ = r.choppy ? '<span class="pill choppy">Choppy</span>' : r.regime === "trending" ? '<span class="pill trending">Trending</span>' : '<span class="pill range">Ranging</span>';
+      return '<tr class="row' + (r.symbol === state.sel ? ' sel' : '') + '" data-s="' + r.symbol + '"><td>' + r.symbol + '</td><td class="r num">' + fmtP(r.close) +
+        '</td><td>' + state_ + '</td><td class="r num">' + (isFinite(r.adx) ? r.adx.toFixed(1) : "–") + '</td><td>' + sig + '</td><td class="r num">' + pct(r.atrPct * 3) + '</td></tr>';
+    }).join("");
+    Array.prototype.forEach.call($("tbody").querySelectorAll("tr.row"), function (tr) {
+      tr.addEventListener("click", function () { selectCoin(tr.dataset.s); });
+    });
+  }
+
+  /* ---------- detail + chart ---------- */
+  function selectCoin(symbol) {
+    state.sel = symbol;
+    renderList();
+    renderDetail(symbol);
+  }
+  function svgEl(tag, attrs) {
+    var el = document.createElementNS(NS, tag);
+    for (var k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
+  }
+  function renderChart(coin, r) {
+    var d4 = coin.h4, n = d4.c.length, from = Math.max(0, n - 90);
+    var c = d4.c.slice(from), h = d4.h.slice(from), l = d4.l.slice(from), ema9 = d4.emaFast.slice(from), ema50 = d4.emaTrend.slice(from);
+    var bbU = d4.bbUpper.slice(from), bbL = d4.bbLower.slice(from);
+    var W = 900, H = 420, pad = 10;
+    var lo = Math.min.apply(null, l.filter(isFinite).concat(bbL.filter(isFinite)));
+    var hi = Math.max.apply(null, h.filter(isFinite).concat(bbU.filter(isFinite)));
+    if (r.signal) { lo = Math.min(lo, r.sl, r.tp); hi = Math.max(hi, r.sl, r.tp); }
+    var span = hi - lo || 1;
+    function x(i) { return pad + i / (c.length - 1) * (W - 2 * pad); }
+    function y(v) { return H - pad - (v - lo) / span * (H - 2 * pad); }
+    var svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none" });
+    function path(arr, color, width, dash) {
+      var d = "", started = false;
+      arr.forEach(function (v, i) { if (!isFinite(v)) { started = false; return; } d += (started ? "L" : "M") + x(i) + " " + y(v) + " "; started = true; });
+      svg.appendChild(svgEl("path", { d: d, fill: "none", stroke: color, "stroke-width": width, "stroke-dasharray": dash || "" }));
+    }
+    // candle wicks + bodies
+    c.forEach(function (close, i) {
+      var open = i === 0 ? close : c[i - 1], up = close >= open;
+      svg.appendChild(svgEl("line", { x1: x(i), x2: x(i), y1: y(h[i]), y2: y(l[i]), stroke: up ? "var(--up)" : "var(--down)", "stroke-width": 1 }));
+    });
+    path(bbU, "var(--bb)", 1, "4 3"); path(bbL, "var(--bb)", 1, "4 3");
+    path(ema9, "var(--ema9)", 1.4); path(ema50, "var(--ema50)", 1.6);
+    if (r.signal) {
+      [["sl", "var(--down)"], ["tp", "var(--up)"]].forEach(function (p) {
+        var v = r[p[0]], yy = y(v);
+        svg.appendChild(svgEl("line", { x1: pad, x2: W - pad, y1: yy, y2: yy, stroke: p[1], "stroke-width": 1.2, "stroke-dasharray": "2 3" }));
+      });
+    }
+    var box = $("chartbox"); box.innerHTML = ""; box.appendChild(svg);
+  }
+  function renderDetail(symbol) {
+    var coin = state.coins.find(function (c) { return c.symbol === symbol; }); if (!coin) return;
+    var r = state.rows.find(function (r) { return r.symbol === symbol; });
+    var setupText = r.choppy ? "Choppy -- both setups skipped" : r.setup === "trend" ? "Trend setup (pullback continuation)" : "Range setup (band fade)";
+    var sigBadge = r.signal === "buy" ? '<span class="pill trending sig-buy">▲ Buy signal</span>' : r.signal === "sell" ? '<span class="pill trending sig-sell">▼ Sell signal</span>' : '<span class="pill choppy">No signal</span>';
+    var html = '<div class="dhead"><div><div class="eyebrow">' + symbol + '/USDT</div><div class="price num">' + fmtP(r.close) + '</div></div>' +
+      '<div class="badges"><span class="pill ' + (r.choppy ? "choppy" : r.regime) + '">' + (r.choppy ? "Choppy" : r.regime === "trending" ? "Trending" : "Ranging") + '</span>' + sigBadge + '</div></div>' +
+      '<div class="alert">' + setupText + ' · Daily trend: ' + (r.dailyUp ? "up" : "down") + '</div>' +
+      '<div class="chartbox" id="chartbox"></div>' +
+      '<div class="legend"><span><i style="background:var(--ema9)"></i>9-period average</span><span><i style="background:var(--ema50)"></i>50-period average</span>' +
+      '<span><i style="background:var(--bb)"></i>Volatility band (20, 2σ)</span>' + (r.signal ? '<span><i style="background:var(--down)"></i>Stop</span><span><i style="background:var(--up)"></i>Target</span>' : '') + '</div>' +
+      '<div class="facts">' +
+      '<div class="fact"><span>Trend strength (ADX 14)</span><b>' + (isFinite(r.adx) ? r.adx.toFixed(1) : "–") + '</b></div>' +
+      '<div class="fact"><span>RSI (14)</span><b>' + (isFinite(r.rsi) ? r.rsi.toFixed(1) : "–") + '</b></div>' +
+      '<div class="fact"><span>Volatility (ATR 14)</span><b>' + pct(r.atrPct) + ' of price</b></div>' +
+      '<div class="fact"><span>Volatility band</span><b>' + fmtP(r.bbLower) + ' – ' + fmtP(r.bbUpper) + '</b></div>' +
+      '</div>';
+    if (r.signal) {
+      var riskPct = Math.abs(r.sl / r.close - 1) * 100;
+      html += '<div class="plan"><div class="planhead"><h3>Trade plan</h3><div class="sizing">Risk <input id="risk" type="number" value="1" min="0.1" step="0.1">% of <input id="acct" type="number" value="1000" min="1" step="1"> account</div></div>' +
+        '<div class="pl"><span>Entry</span><b class="num">' + fmtP(r.close) + '</b></div>' +
+        '<div class="pl"><span>Stop (' + (pct(riskPct)) + ' away)</span><b class="num">' + fmtP(r.sl) + '</b></div>' +
+        '<div class="pl"><span>Target (1:' + r.rr + ')</span><b class="num">' + fmtP(r.tp) + '</b></div>' +
+        '<div class="pl" id="sizeline"><span>Position size</span><b class="num" id="sizeval">–</b></div></div>';
+    }
+    $("detail").innerHTML = html;
+    renderChart(coin, r);
+    if (r.signal) {
+      function recalc() {
+        var acct = +$("acct").value || 0, risk = +$("risk").value || 0, riskUsd = acct * risk / 100;
+        var distPct = Math.abs(r.sl / r.close - 1);
+        var qty = distPct ? riskUsd / (r.close * distPct) : 0;
+        $("sizeval").textContent = (qty ? qty.toFixed(qty < 1 ? 6 : qty < 100 ? 3 : 1) : "–") + " " + symbol + " (~$" + riskUsd.toFixed(2) + " at risk)";
+      }
+      $("acct").addEventListener("input", recalc); $("risk").addEventListener("input", recalc); recalc();
+    }
+  }
+
+  /* ---------- wiring ---------- */
+  ["q", "fstate", "fsig", "sort"].forEach(function (id) { $(id).addEventListener("input", renderList); $(id).addEventListener("change", renderList); });
+  $("pbuy").addEventListener("click", function () { $("fsig").value = "buy"; $("fstate").value = ""; $("q").value = ""; renderList(); });
+  $("psell").addEventListener("click", function () { $("fsig").value = "sell"; $("fstate").value = ""; $("q").value = ""; renderList(); });
+  $("preset").addEventListener("click", function () { $("fsig").value = ""; $("fstate").value = ""; $("q").value = ""; $("sort").value = "sig"; renderList(); });
+  $("refresh").addEventListener("click", function () { location.reload(); });
+
+  loadAll().then(refreshLoop);
+})();
+</script>
+</body>
+</html>
