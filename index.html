@@ -181,10 +181,10 @@ td.r, th.r { text-align: right; }
 
   <section class="list" aria-label="Trend engines" id="trendsec">
     <div class="listmeta" style="border-bottom:1px solid var(--line)"><h2 style="font-size:16px">Trend engines (ICHI / GEM)</h2></div>
-    <p class="sub" style="padding:0 14px 10px">Two separate long-only setups, same coins as above -- click a coin's name to load it in the chart above. "Yes" means the condition closed true on the latest 4H candle.</p>
+    <p class="sub" style="padding:0 14px 10px">Two separate long-only setups, same coins as above -- click a coin's name to load it in the chart above. Columns match the engines' own status readout exactly: price, overall market trend, and each coin's own condition checks on the latest closed 4H candle.</p>
     <div class="tablebox">
       <table>
-        <thead><tr><th>Coin</th><th>ICHI</th><th>GEM</th></tr></thead>
+        <thead><tr><th>Coin</th><th class="r">Close</th><th>BTC-trend</th><th>EMA20&gt;50</th><th>Above-Kijun</th><th>ICHI</th><th>GEM</th></tr></thead>
         <tbody id="trendbody"></tbody>
       </table>
     </div>
@@ -199,6 +199,8 @@ td.r, th.r { text-align: right; }
       <dt>Daily trend filter</dt><dd>Each coin's own daily close vs. its own daily 50-period average -- above it is "up", below is "down". Both setups above only fire with this, never against it.</dd>
       <dt>Stop / Target</dt><dd>Entry ± 3× ATR(14) on the 4H candles, both sides (1:1). Whichever level is touched first closes the trade; if both are touched within the same 4H candle, the stop is assumed to have been hit first (the conservative assumption, since the order within the candle isn't known).</dd>
       <dt>Accuracy tiles</dt><dd>Every historical bar where either setup's condition was true, replayed candle by candle to see which level -- stop or target -- was reached first. Shown overall and split by state, so a tile that looks good only because of a few lucky trending coins is visible as such.</dd>
+      <dt>ICHI (Trend engines table)</dt><dd>A separate long-only setup built on Ichimoku's Tenkan (10-period) and Kijun (30-period) lines: fires when Tenkan crosses up through Kijun on a candle that also closes above the Ichimoku cloud (the higher of Senkou A/B, shifted 30 periods), with the coin's own close above its 4H 200-period average and its stop width (ATR) within a sane range. "BTC-trend" is shown for context (whether BTC's own 20/50-period averages and price are aligned up) but doesn't block this coin's signal.</dd>
+      <dt>GEM (Trend engines table)</dt><dd>A separate long-only setup: fires on a 20-period/50-period average crossing up, or price pulling back and reclaiming the 20-period average while it's already above the 50-period one -- again gated only by the coin's own close above its 4H 200-period average and a sane stop width. Same BTC-trend caveat as ICHI.</dd>
       <dt>R</dt><dd>Outcome as a multiple of the amount risked: +1R = target hit, -1R = stop hit (both brackets are equal distance, so it's always ±1R here before costs).</dd>
       <dt>Data</dt><dd>Exchange candles and prices (live, your browser). Stablecoins excluded from the coin list.</dd>
     </dl>
@@ -369,9 +371,9 @@ var ENGINE = (function () {
      (BTC_FILTER_BLOCKS_ENTRY=false), so it's left out here too -- this matches live behavior, not a
      simplification of it. */
   var MAX_ATR_PCT_TREND = 4.0;
-  function trendSignals(coin) {
+  function trendSignals(coin, btcTrendUp) {
     var d4 = coin.h4, c = d4.c, h = d4.h, l = d4.l, n = c.length, i = n - 1;
-    if (n < 210) return { ichi: false, gem: false, atrOk: false };
+    if (n < 210) return { close: c ? c[i] : null, btcTrendUp: !!btcTrendUp, ema20gt50: false, aboveKijun: false, ichi: false, gem: false, atrOk: false };
     var ema20 = ema(c, 20), ema50 = ema(c, 50), ema200 = ema(c, 200);
     var atrv = atr(h, l, c, 14);
     var hh10 = rollingMax(h, 10), ll10 = rollingMin(l, 10);
@@ -391,7 +393,10 @@ var ENGINE = (function () {
     var cross = ema20[i] > ema50[i] && ema20[i - 1] <= ema50[i - 1];
     var pull = ema20[i] > ema50[i] && c[i] > ema20[i] && c[i - 1] <= ema20[i - 1];
     var gem = !!((cross || pull) && ownTrendOk && atrOk);
-    return { ichi: ichi, gem: gem, atrOk: atrOk };
+    return {
+      close: c[i], btcTrendUp: !!btcTrendUp, ema20gt50: !!(ema20[i] > ema50[i]),
+      aboveKijun: !!(isFinite(kijun[i]) && c[i] > kijun[i]), ichi: ichi, gem: gem, atrOk: atrOk
+    };
   }
 
   /* current state for the latest fully-closed bar */
@@ -585,15 +590,29 @@ if (typeof module !== "undefined") module.exports = ENGINE;
   }
 
   /* ---------- trend engines table ---------- */
+  function btcTrendUp() {
+    var btc = state.coins.filter(function (co) { return co.symbol === "BTC"; })[0];
+    if (!btc) return false;
+    var c = btc.h4.c, i = c.length - 1;
+    if (i < 50) return false;
+    var e20 = ENGINE.ema(c, 20), e50 = ENGINE.ema(c, 50);
+    return isFinite(e20[i]) && isFinite(e50[i]) && e20[i] > e50[i] && c[i] > e50[i];
+  }
   function renderTrendTable() {
+    var btcUp = btcTrendUp();
     var rows = state.coins.map(function (co) {
-      var t = ENGINE.trendSignals(co);
-      return { symbol: co.symbol, ichi: t.ichi, gem: t.gem };
+      var t = ENGINE.trendSignals(co, btcUp);
+      return { symbol: co.symbol, close: t.close, btcTrendUp: t.btcTrendUp, ema20gt50: t.ema20gt50,
+        aboveKijun: t.aboveKijun, ichi: t.ichi, gem: t.gem };
     }).sort(function (a, b) { return (b.ichi || b.gem ? 1 : 0) - (a.ichi || a.gem ? 1 : 0) || (a.symbol < b.symbol ? -1 : 1); });
     $("trendbody").innerHTML = rows.map(function (r) {
       return '<tr class="row" data-s="' + r.symbol + '"><td><a href="#" class="coinlink" data-s="' + r.symbol + '">' + r.symbol + '</a></td>' +
-        '<td>' + (r.ichi ? '<span class="sig-buy">Yes</span>' : '') + '</td>' +
-        '<td>' + (r.gem ? '<span class="sig-buy">Yes</span>' : '') + '</td></tr>';
+        '<td class="r">' + fmtP(r.close) + '</td>' +
+        '<td>' + (r.btcTrendUp ? 'up' : 'down') + '</td>' +
+        '<td>' + (r.ema20gt50 ? 'True' : 'False') + '</td>' +
+        '<td>' + (r.aboveKijun ? 'True' : 'False') + '</td>' +
+        '<td>' + (r.ichi ? '<span class="sig-buy">True</span>' : 'False') + '</td>' +
+        '<td>' + (r.gem ? '<span class="sig-buy">True</span>' : 'False') + '</td></tr>';
     }).join("");
     Array.prototype.forEach.call($("trendbody").querySelectorAll(".coinlink"), function (a) {
       a.addEventListener("click", function (e) {
