@@ -179,6 +179,17 @@ td.r, th.r { text-align: right; }
     <section class="detail" aria-live="polite" id="detail"><p class="read">Loading 4-hour candles for every coin. The first visit takes under a minute; later visits reuse saved candles.</p></section>
   </div>
 
+  <section class="list" aria-label="Trend engines" id="trendsec">
+    <div class="listmeta" style="border-bottom:1px solid var(--line)"><h2 style="font-size:16px">Trend engines (ICHI / GEM)</h2></div>
+    <p class="sub" style="padding:0 14px 10px">Two separate long-only setups, same coins as above -- click a coin's name to load it in the chart above. "Yes" means the condition closed true on the latest 4H candle.</p>
+    <div class="tablebox">
+      <table>
+        <thead><tr><th>Coin</th><th>ICHI</th><th>GEM</th></tr></thead>
+        <tbody id="trendbody"></tbody>
+      </table>
+    </div>
+  </section>
+
   <details class="method gloss">
     <summary>Glossary &amp; method</summary>
     <dl class="defs">
@@ -204,6 +215,16 @@ var ENGINE = (function () {
   function rollingMean(a, w) {
     var out = new Array(a.length).fill(NaN), s = 0;
     for (var i = 0; i < a.length; i++) { s += a[i]; if (i >= w) s -= a[i - w]; if (i >= w - 1) out[i] = s / w; }
+    return out;
+  }
+  function rollingMax(a, w) {
+    var out = new Array(a.length).fill(NaN);
+    for (var i = w - 1; i < a.length; i++) { var m = -Infinity; for (var k = i - w + 1; k <= i; k++) if (a[k] > m) m = a[k]; out[i] = m; }
+    return out;
+  }
+  function rollingMin(a, w) {
+    var out = new Array(a.length).fill(NaN);
+    for (var i = w - 1; i < a.length; i++) { var m = Infinity; for (var k = i - w + 1; k <= i; k++) if (a[k] < m) m = a[k]; out[i] = m; }
     return out;
   }
   function rollingStd(a, w) {   // sample std (ddof=1), matches pandas .rolling().std() default
@@ -339,6 +360,40 @@ var ENGINE = (function () {
                           : { sl: entry + dist, tp: entry - dist, rr: TP_MULT / SL_MULT };
   }
 
+  /* Two separate long-only trend engines (ICHI, GEM), evaluated on the latest closed 4H bar only --
+     a different pair of setups from the regime selector above, shown side by side for comparison.
+     ICHI: Tenkan(10)/Kijun(30) crosses up, close above the cloud (Senkou A/B shifted 30), close above
+     its own EMA200. GEM: EMA20/50 bullish cross or pullback-reclaim, close above its own EMA200. Both
+     capped by the same ATR<=4% of price rule the live engines use (too-violent coins are skipped). The
+     BTC-trend gate both engines carry in their own code is currently tracked but not enforced there
+     (BTC_FILTER_BLOCKS_ENTRY=false), so it's left out here too -- this matches live behavior, not a
+     simplification of it. */
+  var MAX_ATR_PCT_TREND = 4.0;
+  function trendSignals(coin) {
+    var d4 = coin.h4, c = d4.c, h = d4.h, l = d4.l, n = c.length, i = n - 1;
+    if (n < 210) return { ichi: false, gem: false, atrOk: false };
+    var ema20 = ema(c, 20), ema50 = ema(c, 50), ema200 = ema(c, 200);
+    var atrv = atr(h, l, c, 14);
+    var hh10 = rollingMax(h, 10), ll10 = rollingMin(l, 10);
+    var tenkan = hh10.map(function (v, k) { return (v + ll10[k]) / 2; });
+    var hh30 = rollingMax(h, 30), ll30 = rollingMin(l, 30);
+    var kijun = hh30.map(function (v, k) { return (v + ll30[k]) / 2; });
+    var hh60 = rollingMax(h, 60), ll60 = rollingMin(l, 60);
+    function at(arr, k) { return k >= 0 && k < arr.length ? arr[k] : NaN; }
+    var senkouA_i = (at(tenkan, i - 30) + at(kijun, i - 30)) / 2;
+    var senkouB_i = (at(hh60, i - 30) + at(ll60, i - 30)) / 2;
+    var cloudTop = Math.max(senkouA_i, senkouB_i);
+    var ownTrendOk = isFinite(ema200[i]) && c[i] > ema200[i];
+    var atrPct = atrv[i] / c[i] * 100, atrOk = isFinite(atrPct) && atrPct <= MAX_ATR_PCT_TREND;
+    var tenC = isFinite(tenkan[i]) && isFinite(tenkan[i - 1]) && isFinite(kijun[i]) && isFinite(kijun[i - 1])
+      && tenkan[i] > kijun[i] && tenkan[i - 1] <= kijun[i - 1];
+    var ichi = !!(tenC && isFinite(cloudTop) && c[i] > cloudTop && ownTrendOk && atrOk);
+    var cross = ema20[i] > ema50[i] && ema20[i - 1] <= ema50[i - 1];
+    var pull = ema20[i] > ema50[i] && c[i] > ema20[i] && c[i - 1] <= ema20[i - 1];
+    var gem = !!((cross || pull) && ownTrendOk && atrOk);
+    return { ichi: ichi, gem: gem, atrOk: atrOk };
+  }
+
   /* current state for the latest fully-closed bar */
   function latest(coin) {
     var d4 = coin.h4, i = d4.c.length - 1;
@@ -390,7 +445,7 @@ var ENGINE = (function () {
   }
 
   return { prepare: prepare, latest: latest, levels: levels, backtest: backtest, summarize: summarize,
-    ema: ema, rsi: rsi, atr: atr, adx: adx, rollingMean: rollingMean, rollingStd: rollingStd,
+    trendSignals: trendSignals, ema: ema, rsi: rsi, atr: atr, adx: adx, rollingMean: rollingMean, rollingStd: rollingStd,
     ADX_TREND: ADX_TREND, CHOPPY_BUFFER: CHOPPY_BUFFER, SL_MULT: SL_MULT };
 })();
 if (typeof module !== "undefined") module.exports = ENGINE;
@@ -490,7 +545,7 @@ if (typeof module !== "undefined") module.exports = ENGINE;
       var latestT = state.rows.reduce(function (a, r) { return Math.max(a, r.time || 0); }, 0);
       $("asof").textContent = "Spot · USDT pairs · 4H candles · latest close " + (latestT ? fmtTs(latestT) : "–");
       setLive("Live, refreshing every " + Math.round(LIST_REFRESH_MS / 60000) + " min", "on");
-      renderTiles(); renderCounts(); renderList();
+      renderTiles(); renderCounts(); renderList(); renderTrendTable();
       if (!state.sel && state.rows.length) selectCoin(bestSignalFirst() || state.rows[0].symbol);
     }).catch(function (e) {
       state.busy = false;
@@ -527,6 +582,26 @@ if (typeof module !== "undefined") module.exports = ENGINE;
     $("counts").innerHTML = "<span><b>" + state.rows.length + "</b> coins loaded</span><span><b>" + buy + "</b> ▲ buy now</span>" +
       "<span><b>" + sell + "</b> ▼ sell now</span><span><b>" + trend + "</b> trending</span><span><b>" + range + "</b> ranging</span>" +
       "<span><b>" + choppy + "</b> choppy (skipped)</span>";
+  }
+
+  /* ---------- trend engines table ---------- */
+  function renderTrendTable() {
+    var rows = state.coins.map(function (co) {
+      var t = ENGINE.trendSignals(co);
+      return { symbol: co.symbol, ichi: t.ichi, gem: t.gem };
+    }).sort(function (a, b) { return (b.ichi || b.gem ? 1 : 0) - (a.ichi || a.gem ? 1 : 0) || (a.symbol < b.symbol ? -1 : 1); });
+    $("trendbody").innerHTML = rows.map(function (r) {
+      return '<tr class="row" data-s="' + r.symbol + '"><td><a href="#" class="coinlink" data-s="' + r.symbol + '">' + r.symbol + '</a></td>' +
+        '<td>' + (r.ichi ? '<span class="sig-buy">Yes</span>' : '') + '</td>' +
+        '<td>' + (r.gem ? '<span class="sig-buy">Yes</span>' : '') + '</td></tr>';
+    }).join("");
+    Array.prototype.forEach.call($("trendbody").querySelectorAll(".coinlink"), function (a) {
+      a.addEventListener("click", function (e) {
+        e.preventDefault();
+        selectCoin(a.dataset.s);
+        var d = $("detail"); if (d) d.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
   }
 
   /* ---------- list ---------- */
