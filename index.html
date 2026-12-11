@@ -135,26 +135,26 @@ td.r, th.r { text-align: right; }
     <button id="refresh" type="button" title="Reloads the page: reconnects the live feed and re-reads all data.">Refresh</button>
   </div>
 
+  <section class="truth" aria-labelledby="truth-h">
+    <h2 id="truth-h">How often this has worked</h2>
+    <p id="truth-intro">Calculated from live data once the candles load: every past signal across the coin list, scored
+      by whether its target or its stop was hit first.</p>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
   <section class="guide" aria-labelledby="guide-h">
     <h2 id="guide-h">How to read this page</h2>
     <ol>
       <li><b>Check the state</b><span>Each coin is classified Trending or Ranging from its own trend strength (ADX). Within 5 points of the 25 cutoff it's marked Choppy and skipped -- neither setup fires there.</span></li>
       <li><b>Trending coins</b><span>Watches for price pulling back to its fast average and bouncing, in the direction of the trend -- a continuation entry, not a breakout chase.</span></li>
       <li><b>Ranging coins</b><span>Watches for price poking outside its volatility band and snapping back inside -- a fade of the extreme, only taken with the daily trend, and only while RSI isn't already stretched that way.</span></li>
-      <li><b>A signal fires</b><span>A green ▲ Buy or red ▼ Sell badge means the condition closed true on the latest completed 4H candle. It fades after the next candle closes either way.</span></li>
-      <li><b>Stop and target</b><span>Both setups use the same 1:1 bracket: 3× the coin's own recent volatility (ATR) on each side of entry. No trailing, no partial exits -- one of the two fills first.</span></li>
+      <li><b>A signal fires</b><span>A green ▲ Buy or red ▼ Sell badge means the condition closed true on the latest completed 4H candle -- it keeps showing, unchanged, until the NEXT 4H candle closes (check the "fired" time in the detail panel to see how stale it is), then clears either way.</span></li>
+      <li><b>Stop and target</b><span>Both setups use the same 1:1 bracket: 3× the coin's own recent volatility (ATR) on each side of entry. No trailing, no partial exits, and no time-based exit -- one of the two fills first, however long that takes.</span></li>
       <li><b>Size the trade</b><span>Enter your account size and risk % in the calculator; the quantity is sized so the stop costs exactly that.</span></li>
-      <li><b>Hold window</b><span>These are 4-hour-candle signals -- expect the trade to resolve within hours to a few days, not weeks.</span></li>
+      <li><b>Hold window</b><span>No fixed hold time: a sideways coin that stays inside both brackets can take much longer than a few hours to resolve. These are intraday setups, not a guarantee of an intraday exit.</span></li>
       <li><b>Mind the accuracy tiles</b><span>They're the honest version of "does this work" -- computed from the same live candles, not a cherry-picked backtest.</span></li>
     </ol>
     <p class="note">Signals are analysis, not financial advice. Trading carries risk: paper-trade first and only risk what you can afford to lose.</p>
-  </section>
-
-  <section class="truth" aria-labelledby="truth-h">
-    <h2 id="truth-h">How often this has worked</h2>
-    <p id="truth-intro">Calculated from live data once the candles load: every past signal across the coin list, scored
-      by whether its target or its stop was hit first.</p>
-    <div class="tiles" id="tiles"></div>
   </section>
 
   <div class="counts" id="counts"></div>
@@ -421,6 +421,14 @@ if (typeof module !== "undefined") module.exports = ENGINE;
     return d.getUTCDate() + " " + MON[d.getUTCMonth()] + " " + String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0") + " UTC";
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (ch) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]; }); }
+  function ageText(barSec) {
+    var mins = Math.max(0, Math.round((Date.now() / 1000 - barSec) / 60));
+    return mins < 60 ? mins + " min ago" : (mins / 60).toFixed(1) + "h ago";
+  }
+  function nextCloseText(barSec) {
+    var mins = Math.max(0, Math.round((barSec + 4 * 3600 - Date.now() / 1000) / 60));
+    return mins < 60 ? mins + " min" : (mins / 60).toFixed(1) + "h";
+  }
   function setLive(text, mode) { $("livetext").textContent = text; $("dot").className = "dot" + (mode ? " " + mode : ""); }
   function setProg(f) { $("progwrap").hidden = f >= 1; $("prog").style.width = Math.round(f * 100) + "%"; }
 
@@ -604,7 +612,8 @@ if (typeof module !== "undefined") module.exports = ENGINE;
     var sigBadge = r.signal === "buy" ? '<span class="pill trending sig-buy">▲ Buy signal</span>' : r.signal === "sell" ? '<span class="pill trending sig-sell">▼ Sell signal</span>' : '<span class="pill choppy">No signal</span>';
     var html = '<div class="dhead"><div><div class="eyebrow">' + symbol + '/USDT</div><div class="price num">' + fmtP(r.close) + '</div></div>' +
       '<div class="badges"><span class="pill ' + (r.choppy ? "choppy" : r.regime) + '">' + (r.choppy ? "Choppy" : r.regime === "trending" ? "Trending" : "Ranging") + '</span>' + sigBadge + '</div></div>' +
-      '<div class="alert">' + setupText + ' · Daily trend: ' + (r.dailyUp ? "up" : "down") + '</div>' +
+      '<div class="alert">' + setupText + ' · Daily trend: ' + (r.dailyUp ? "up" : "down") +
+      (r.signal ? ' · fired on the ' + fmtTs(r.time) + ' candle (' + ageText(r.time) + ', next close in ' + nextCloseText(r.time) + ')' : '') + '</div>' +
       '<div class="chartbox" id="chartbox"></div>' +
       '<div class="legend"><span><i style="background:var(--ema9)"></i>9-period average</span><span><i style="background:var(--ema50)"></i>50-period average</span>' +
       '<span><i style="background:var(--bb)"></i>Volatility band (20, 2σ)</span>' + (r.signal ? '<span><i style="background:var(--down)"></i>Stop</span><span><i style="background:var(--up)"></i>Target</span>' : '') + '</div>' +
