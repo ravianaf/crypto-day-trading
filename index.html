@@ -605,14 +605,15 @@ if (typeof module !== "undefined") module.exports = ENGINE;
       return { symbol: co.symbol, close: t.close, btcTrendUp: t.btcTrendUp, ema20gt50: t.ema20gt50,
         aboveKijun: t.aboveKijun, ichi: t.ichi, gem: t.gem };
     }).sort(function (a, b) { return (b.ichi || b.gem ? 1 : 0) - (a.ichi || a.gem ? 1 : 0) || (a.symbol < b.symbol ? -1 : 1); });
+    function yn(b) { return b ? '<span class="sig-buy">Yes</span>' : '<span class="sig-sell">No</span>'; }
     $("trendbody").innerHTML = rows.map(function (r) {
       return '<tr class="row" data-s="' + r.symbol + '"><td><a href="#" class="coinlink" data-s="' + r.symbol + '">' + r.symbol + '</a></td>' +
         '<td class="r">' + fmtP(r.close) + '</td>' +
         '<td>' + (r.btcTrendUp ? 'up' : 'down') + '</td>' +
-        '<td>' + (r.ema20gt50 ? 'True' : 'False') + '</td>' +
-        '<td>' + (r.aboveKijun ? 'True' : 'False') + '</td>' +
-        '<td>' + (r.ichi ? '<span class="sig-buy">True</span>' : 'False') + '</td>' +
-        '<td>' + (r.gem ? '<span class="sig-buy">True</span>' : 'False') + '</td></tr>';
+        '<td>' + yn(r.ema20gt50) + '</td>' +
+        '<td>' + yn(r.aboveKijun) + '</td>' +
+        '<td>' + yn(r.ichi) + '</td>' +
+        '<td>' + yn(r.gem) + '</td></tr>';
     }).join("");
     Array.prototype.forEach.call($("trendbody").querySelectorAll(".coinlink"), function (a) {
       a.addEventListener("click", function (e) {
