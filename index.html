@@ -118,15 +118,34 @@ td.r, th.r { text-align: right; }
 .guide .note { margin: 0; color: var(--ink-2); font-size: 13px; }
 .gloss summary { cursor: pointer; font-weight: 600; color: var(--ink); padding: 4px 0; } .gloss[open] summary { margin-bottom: 8px; }
 .soon { padding: 28px 18px; color: var(--ink-2); }
+.copied { color: var(--up); font-size: 12px; }
+
+.hdrrow { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
+.hdrtext { min-width: 0; flex: 1 1 320px; }
+.reel { flex: 0 0 280px; max-width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow: hidden; }
+.reel-label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 6px; }
+.reel-track { overflow: hidden; white-space: nowrap; mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 16px), transparent); }
+.reel-inner { display: inline-block; padding-right: 48px; animation: reel-scroll 22s linear infinite; }
+.reel-inner a { color: inherit; text-decoration: none; }
+.reel-item { display: inline-block; margin-right: 22px; font: 13px var(--f-mono); }
+.reel-track:hover .reel-inner { animation-play-state: paused; }
+@keyframes reel-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .reel-inner { animation: none; } .reel-track { overflow-x: auto; } }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header>
-    <div class="eyebrow" id="asof">Spot · USDT pairs · 4H candles</div>
-    <h1>Crypto Day Trading</h1>
-    <p class="sub">A fixed coin list, checked every 4-hour candle close for a trend-following or a
-      range-fading setup, each with its own stop and target. Live, recomputed in your browser.</p>
+  <header class="hdrrow">
+    <div class="hdrtext">
+      <div class="eyebrow" id="asof">Spot · USDT pairs · 4H candles</div>
+      <h1>Crypto Day Trading</h1>
+      <p class="sub">A fixed coin list, checked every 4-hour candle close for a trend-following or a
+        range-fading setup, each with its own stop and target. Live, recomputed in your browser.</p>
+    </div>
+    <div class="reel" aria-live="polite" aria-label="Coins with a live signal right now">
+      <div class="reel-label">Live now</div>
+      <div class="reel-track"><div class="reel-inner" id="reelInner">Loading…</div></div>
+    </div>
   </header>
 
   <div class="livebar" aria-live="polite">
@@ -168,13 +187,14 @@ td.r, th.r { text-align: right; }
         <label class="fl"><span>Signal</span><select id="fsig" aria-label="Signal"><option value="">Any signal</option><option value="buy">▲ Buy</option><option value="sell">▼ Sell</option><option value="none">No signal</option></select></label>
         <label class="fl"><span>Sort by</span><select id="sort" aria-label="Sort"><option value="sig">Live signal first</option><option value="adx">Strongest trend (ADX)</option><option value="atr">Widest stop (ATR%)</option><option value="price">Highest price</option><option value="az">A to Z</option></select></label>
       </div>
-      <div class="listmeta"><span id="shown"></span></div>
+      <div class="listmeta"><span id="shown"></span><span><button id="copy" type="button">Copy list as CSV</button> <span id="copied" class="copied" aria-live="polite"></span></span></div>
       <div class="tablebox">
         <table>
           <thead><tr><th>Coin</th><th class="r">Price</th><th>State</th><th class="r">ADX</th><th>Signal</th><th class="r">Stop width</th></tr></thead>
           <tbody id="tbody"></tbody>
         </table>
       </div>
+      <textarea id="csvfallback" hidden rows="6" style="margin:12px;font:12px var(--f-mono);" aria-label="CSV text"></textarea>
     </section>
     <section class="detail" aria-live="polite" id="detail"><p class="read">Loading 4-hour candles for every coin. The first visit takes under a minute; later visits reuse saved candles.</p></section>
   </div>
@@ -550,7 +570,7 @@ if (typeof module !== "undefined") module.exports = ENGINE;
       var latestT = state.rows.reduce(function (a, r) { return Math.max(a, r.time || 0); }, 0);
       $("asof").textContent = "Spot · USDT pairs · 4H candles · latest close " + (latestT ? fmtTs(latestT) : "–");
       setLive("Live, refreshing every " + Math.round(LIST_REFRESH_MS / 60000) + " min", "on");
-      renderTiles(); renderCounts(); renderList(); renderTrendTable();
+      renderTiles(); renderCounts(); renderList(); renderTrendTable(); renderReel();
       if (!state.sel && state.rows.length) selectCoin(bestSignalFirst() || state.rows[0].symbol);
     }).catch(function (e) {
       state.busy = false;
@@ -616,6 +636,33 @@ if (typeof module !== "undefined") module.exports = ENGINE;
         '<td>' + yn(r.gem) + '</td></tr>';
     }).join("");
     Array.prototype.forEach.call($("trendbody").querySelectorAll(".coinlink"), function (a) {
+      a.addEventListener("click", function (e) {
+        e.preventDefault();
+        selectCoin(a.dataset.s);
+        var d = $("detail"); if (d) d.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  }
+
+  function renderReel() {
+    var btcUp = btcTrendUp();
+    var items = [];
+    state.rows.forEach(function (r) {
+      if (r.signal === "buy") items.push({ s: r.symbol, label: "▲ " + r.symbol, cls: "sig-buy" });
+      else if (r.signal === "sell") items.push({ s: r.symbol, label: "▼ " + r.symbol, cls: "sig-sell" });
+    });
+    state.coins.forEach(function (co) {
+      var t = ENGINE.trendSignals(co, btcUp);
+      if (t.ichi) items.push({ s: co.symbol, label: "▲ " + co.symbol + " (ICHI)", cls: "sig-buy" });
+      if (t.gem) items.push({ s: co.symbol, label: "▲ " + co.symbol + " (GEM)", cls: "sig-buy" });
+    });
+    var box = $("reelInner");
+    if (!items.length) { box.textContent = "No live signals right now"; return; }
+    var html = items.map(function (it) {
+      return '<span class="reel-item"><a href="#" class="reellink ' + it.cls + '" data-s="' + it.s + '">' + it.label + '</a></span>';
+    }).join("");
+    box.innerHTML = html + html;   // duplicated for the seamless 50%-translate loop
+    Array.prototype.forEach.call(box.querySelectorAll(".reellink"), function (a) {
       a.addEventListener("click", function (e) {
         e.preventDefault();
         selectCoin(a.dataset.s);
@@ -745,6 +792,18 @@ if (typeof module !== "undefined") module.exports = ENGINE;
   $("psell").addEventListener("click", function () { $("fsig").value = "sell"; $("fstate").value = ""; $("q").value = ""; renderList(); });
   $("preset").addEventListener("click", function () { $("fsig").value = ""; $("fstate").value = ""; $("q").value = ""; $("sort").value = "sig"; renderList(); });
   $("refresh").addEventListener("click", function () { location.reload(); });
+  function copyCsv() {
+    var cols = ["symbol", "price", "state", "adx", "signal", "stop_width_pct"];
+    var lines = [cols.join(",")].concat(filtered().map(function (r) {
+      return [r.symbol, r.close, r.choppy ? "choppy" : r.regime, isFinite(r.adx) ? r.adx.toFixed(1) : "",
+        r.signal || "", isFinite(r.atrPct) ? r.atrPct.toFixed(2) : ""].join(",");
+    }));
+    var text = lines.join("\n");
+    var done = function (msg) { $("copied").textContent = msg; setTimeout(function () { $("copied").textContent = ""; }, 2500); };
+    var fallback = function () { var ta = $("csvfallback"); ta.hidden = false; ta.value = text; ta.focus(); ta.select(); done("Select all and copy"); };
+    try { navigator.clipboard.writeText(text).then(function () { done("Copied " + (lines.length - 1) + " rows"); }, fallback); } catch (e) { fallback(); }
+  }
+  $("copy").addEventListener("click", copyCsv);
 
   loadAll().then(refreshLoop);
 })();
